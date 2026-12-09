@@ -1,0 +1,25 @@
+# Test configuration for payment-service.
+#
+# @SpringBootTest does not call main(), so the `spring.config.name=payment-service` default set there does
+# not apply. Importing the real service config here keeps tests running against production settings
+# instead of a divergent copy. Imported properties are LOWER precedence than this file, so the
+# overrides below win.
+spring:
+  config:
+    import: classpath:payment-service.yml
+  jpa:
+    hibernate:
+      ddl-auto: validate
+
+outbox:
+  scheduler:
+    # OFF by default in tests: a background drain mutating rows mid-assertion produces
+    # optimistic-lock failures that look like product bugs but are pure test flakiness.
+    # Tests call drainOnce() explicitly; OutboxSchedulerIntegrationTest re-enables the timer.
+    enabled: false
+  poll-interval-ms: 100
+
+logging:
+  level:
+    org.apache.kafka: WARN
+    org.springframework.kafka: WARN

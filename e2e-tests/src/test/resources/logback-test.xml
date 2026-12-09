@@ -1,0 +1,10 @@
+<configuration>
+    <appender name="CONSOLE" class="ch.qos.logback.core.ConsoleAppender">
+        <encoder><pattern>%d{HH:mm:ss} %-5level %logger{20} - %msg%n</pattern></encoder>
+    </appender>
+    <!-- Three Spring Boot apps in one JVM produce enormous startup noise; keep only what matters. -->
+    <logger name="org.apache.kafka" level="WARN"/>
+    <logger name="org.springframework" level="WARN"/>
+    <logger name="com.portfolio.saga" level="INFO"/>
+    <root level="WARN"><appender-ref ref="CONSOLE"/></root>
+</configuration>
