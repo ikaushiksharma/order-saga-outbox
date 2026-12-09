@@ -1,0 +1,95 @@
+# Full pipeline: Kafka, three Postgres databases, three services.
+#   docker compose up --build
+services:
+  kafka:
+    image: apache/kafka:3.8.0
+    ports: ["9092:9092"]
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      # Single broker for local dev, so replication must be 1. In production these would be 3
+      # with min.insync.replicas=2, which is what makes the producer's acks=all meaningful.
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list || exit 1"]
+      interval: 10s
+      timeout: 10s
+      retries: 10
+
+  # A database PER SERVICE. Sharing one would let a service read another's tables and quietly
+  # destroy the boundary the whole event-driven design exists to create.
+  orders-db: &db
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: saga
+      POSTGRES_PASSWORD: saga
+      POSTGRES_DB: orders
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U saga"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  payments-db:
+    <<: *db
+    environment:
+      POSTGRES_USER: saga
+      POSTGRES_PASSWORD: saga
+      POSTGRES_DB: payments
+
+  inventory-db:
+    <<: *db
+    environment:
+      POSTGRES_USER: saga
+      POSTGRES_PASSWORD: saga
+      POSTGRES_DB: inventory
+
+  order-service:
+    build:
+      context: .
+      dockerfile: order-service/Dockerfile
+    ports: ["8081:8081"]
+    environment:
+      DB_URL: jdbc:postgresql://orders-db:5432/orders
+      DB_USER: saga
+      DB_PASSWORD: saga
+      KAFKA_BOOTSTRAP: kafka:9092
+    depends_on:
+      kafka: { condition: service_healthy }
+      orders-db: { condition: service_healthy }
+
+  payment-service:
+    build:
+      context: .
+      dockerfile: payment-service/Dockerfile
+    ports: ["8082:8082"]
+    environment:
+      DB_URL: jdbc:postgresql://payments-db:5432/payments
+      DB_USER: saga
+      DB_PASSWORD: saga
+      KAFKA_BOOTSTRAP: kafka:9092
+    depends_on:
+      kafka: { condition: service_healthy }
+      payments-db: { condition: service_healthy }
+
+  inventory-service:
+    build:
+      context: .
+      dockerfile: inventory-service/Dockerfile
+    ports: ["8083:8083"]
+    environment:
+      DB_URL: jdbc:postgresql://inventory-db:5432/inventory
+      DB_USER: saga
+      DB_PASSWORD: saga
+      KAFKA_BOOTSTRAP: kafka:9092
+    depends_on:
+      kafka: { condition: service_healthy }
+      inventory-db: { condition: service_healthy }
