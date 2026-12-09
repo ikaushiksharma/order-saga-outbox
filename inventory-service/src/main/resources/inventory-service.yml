@@ -1,0 +1,70 @@
+spring:
+  application:
+    name: inventory-service
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/inventory}
+    username: ${DB_USER:postgres}
+    password: ${DB_PASSWORD:postgres}
+    hikari:
+      maximum-pool-size: 20
+  jpa:
+    hibernate:
+      # Flyway owns the schema. `validate` makes a drift between entity and migration a startup
+      # failure rather than a silent runtime error; `update` in production is how schemas rot.
+      ddl-auto: validate
+    properties:
+      hibernate:
+        jdbc:
+          batch_size: 50
+        order_inserts: true
+        order_updates: true
+  flyway:
+    enabled: true
+    locations: classpath:db/migration/common,classpath:db/migration/inventory
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP:localhost:9092}
+    consumer:
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      # We commit offsets ourselves via the container's ack mode; never auto-commit, or an offset
+      # can advance past a record whose transaction later rolled back.
+      enable-auto-commit: false
+      auto-offset-reset: earliest
+      max-poll-records: 50
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.StringSerializer
+    listener:
+      ack-mode: RECORD
+      missing-topics-fatal: false
+
+server:
+  port: ${SERVER_PORT:8083}
+
+outbox:
+  poll-interval-ms: 200
+  batch-size: 100
+  max-attempts: 5
+  send-timeout-ms: 5000
+
+kafka:
+  listener:
+    concurrency: 3
+  retry:
+    initial-interval-ms: 500
+    multiplier: 2.0
+    max-interval-ms: 10000
+    max-elapsed-ms: 60000
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus,metrics
+  endpoint:
+    health:
+      show-details: always
+
+logging:
+  level:
+    com.portfolio.saga: INFO
