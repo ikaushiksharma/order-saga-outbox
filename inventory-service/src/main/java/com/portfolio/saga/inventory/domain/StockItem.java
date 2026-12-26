@@ -67,6 +67,11 @@ public class StockItem {
         this.available += toRelease;
     }
 
+    /** Sets the sellable quantity. Stock already held for open orders is not touched. */
+    public void restock(int available) {
+        this.available = available;
+    }
+
     /** Reservation becomes a permanent deduction once the order is confirmed. */
     public void commit(int quantity) {
         this.reserved -= Math.min(quantity, reserved);

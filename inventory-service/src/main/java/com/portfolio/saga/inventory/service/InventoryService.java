@@ -14,6 +14,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.TreeMap;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -72,31 +73,32 @@ public class InventoryService {
             return new ReservationOutcome.Reserved(existing.getId());
         }
 
-        List<OrderCreated.OrderLine> sortedLines = order.lines().stream()
-                .sorted(Comparator.comparing(OrderCreated.OrderLine::sku))
-                .toList();
+        // One entry per SKU, sorted. An order may list the same SKU twice; validating those lines
+        // separately would let each pass on its own and then fail half-way through phase 2.
+        var quantityBySku = new TreeMap<String, Integer>();
+        order.lines().forEach(line -> quantityBySku.merge(line.sku(), line.quantity(), Math::addExact));
 
         // Phase 1 -- lock every row (in a deadlock-safe order) and validate. No mutation yet.
-        var locked = new ArrayList<StockItem>(sortedLines.size());
-        for (var line : sortedLines) {
-            StockItem item = stock.findBySkuForUpdate(line.sku()).orElse(null);
+        var locked = new ArrayList<StockItem>(quantityBySku.size());
+        for (var line : quantityBySku.entrySet()) {
+            StockItem item = stock.findBySkuForUpdate(line.getKey()).orElse(null);
             if (item == null) {
-                return reject(orderId, line.sku(), "Unknown SKU " + line.sku());
+                return reject(orderId, line.getKey(), "Unknown SKU " + line.getKey());
             }
-            if (!item.canReserve(line.quantity())) {
-                return reject(orderId, line.sku(),
-                        "Insufficient stock for " + line.sku() + ": requested " + line.quantity()
+            if (!item.canReserve(line.getValue())) {
+                return reject(orderId, line.getKey(),
+                        "Insufficient stock for " + line.getKey() + ": requested " + line.getValue()
                                 + ", available " + item.getAvailable());
             }
             locked.add(item);
         }
 
         // Phase 2 -- every line is known to be satisfiable, so this cannot fail part-way.
-        var heldLines = new ArrayList<Reservation.Line>(sortedLines.size());
-        for (int i = 0; i < sortedLines.size(); i++) {
-            var line = sortedLines.get(i);
-            locked.get(i).reserve(line.quantity());
-            heldLines.add(new Reservation.Line(line.sku(), line.quantity()));
+        var heldLines = new ArrayList<Reservation.Line>(locked.size());
+        for (StockItem item : locked) {
+            int quantity = quantityBySku.get(item.getSku());
+            item.reserve(quantity);
+            heldLines.add(new Reservation.Line(item.getSku(), quantity));
         }
 
         String reservationId = "res_" + UUID.randomUUID().toString().substring(0, 16);
@@ -161,7 +163,10 @@ public class InventoryService {
         if (reservation == null || !reservation.isHeld()) {
             return;
         }
-        for (var line : reservation.getLines()) {
+        // Same lock order as reserve() and release(), so they cannot deadlock each other.
+        for (var line : reservation.getLines().stream()
+                .sorted(Comparator.comparing(Reservation.Line::getSku))
+                .toList()) {
             stock.findBySkuForUpdate(line.getSku()).ifPresent(item -> item.commit(line.getQuantity()));
         }
         reservation.markCommitted();
@@ -175,6 +180,8 @@ public class InventoryService {
 
     @Transactional
     public StockItem upsertStock(String sku, int quantity) {
-        return stock.save(new StockItem(sku, quantity));
+        var existing = stock.findBySkuForUpdate(sku);
+        existing.ifPresent(item -> item.restock(quantity));
+        return existing.orElseGet(() -> stock.save(new StockItem(sku, quantity)));
     }
 }

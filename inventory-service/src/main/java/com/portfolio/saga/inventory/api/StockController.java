@@ -3,6 +3,7 @@ package com.portfolio.saga.inventory.api;
 import com.portfolio.saga.inventory.domain.StockItem;
 import com.portfolio.saga.inventory.domain.StockItemRepository;
 import com.portfolio.saga.inventory.service.InventoryService;
+import jakarta.validation.Valid;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import java.util.List;
@@ -49,7 +50,7 @@ public class StockController {
     }
 
     @PostMapping
-    public StockItem upsert(@RequestBody StockRequest request) {
+    public StockItem upsert(@Valid @RequestBody StockRequest request) {
         return inventory.upsertStock(request.sku(), request.quantity());
     }
 

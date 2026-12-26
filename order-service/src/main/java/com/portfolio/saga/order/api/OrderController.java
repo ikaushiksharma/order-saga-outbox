@@ -8,6 +8,7 @@ import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotEmpty;
+import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 import java.math.BigDecimal;
 import java.util.List;
@@ -53,6 +54,11 @@ public class OrderController {
 
         var existing = orders.findById(orderId);
         if (existing.isPresent()) {
+            // The key is chosen by the client, so two customers can pick the same one. Replaying
+            // the stored order to a different customer would leak it.
+            if (!existing.get().getCustomerId().equals(request.customerId())) {
+                return ResponseEntity.status(HttpStatus.CONFLICT).build();
+            }
             return ResponseEntity.ok(OrderResponse.from(existing.get()));
         }
 
@@ -81,13 +87,13 @@ public class OrderController {
 
     public record CreateOrderRequest(
             @NotBlank String customerId,
-            @NotEmpty List<LineRequest> lines,
+            @NotEmpty @Valid List<LineRequest> lines,
             @NotBlank @Size(min = 3, max = 3) String currency) {
 
         public record LineRequest(
                 @NotBlank String sku,
                 @Min(1) int quantity,
-                @DecimalMin(value = "0.00", inclusive = false) BigDecimal unitPrice) {
+                @NotNull @DecimalMin(value = "0.00", inclusive = false) BigDecimal unitPrice) {
         }
     }
 

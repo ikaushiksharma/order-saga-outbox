@@ -71,6 +71,31 @@ class InventoryConcurrencyTest extends InventoryTestBase {
     }
 
     @Test
+    @DisplayName("an order listing one SKU twice is judged on the combined quantity")
+    void duplicateSkuLinesAreCombined() {
+        stock.save(new StockItem("SKU-A", 5));
+        var line = new OrderCreated.OrderLine("SKU-A", 3, new BigDecimal("10.00"));
+        var order = new OrderCreated(UUID.randomUUID(), "order-dup", Instant.now(), "cust-1",
+                List.of(line, line), new BigDecimal("60.00"), "USD");
+
+        assertThat(inventory.reserve(order)).isInstanceOf(ReservationOutcome.Rejected.class);
+        assertThat(stock.findById("SKU-A").orElseThrow().getAvailable()).isEqualTo(5);
+    }
+
+    @Test
+    @DisplayName("restocking an existing SKU updates it and keeps held units")
+    void restockKeepsReservations() {
+        inventory.upsertStock("SKU-A", 10);
+        inventory.reserve(order("order-1", "SKU-A", 3));
+
+        inventory.upsertStock("SKU-A", 50);
+
+        var item = stock.findById("SKU-A").orElseThrow();
+        assertThat(item.getAvailable()).isEqualTo(50);
+        assertThat(item.getReserved()).isEqualTo(3);
+    }
+
+    @Test
     @DisplayName("THE oversell test: 20 concurrent orders for 5 units → exactly 5 succeed")
     void concurrentOrdersCannotOversell() throws Exception {
         stock.save(new StockItem("SCARCE", 5));
