@@ -18,6 +18,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
@@ -56,5 +57,31 @@ class OrderControllerTest {
         mvc.perform(post("/api/orders").header("Idempotency-Key", "key-1")
                         .contentType(MediaType.APPLICATION_JSON).content(body.formatted("c1")))
                 .andExpect(status().isOk());
+    }
+
+    private static final String ORDER = "{\"customerId\":\"c1\",\"currency\":\"USD\","
+            + "\"lines\":[{\"sku\":\"A\",\"quantity\":1,\"unitPrice\":10}]}";
+
+    @Test
+    @DisplayName("losing a race for the same key returns the order the other request saved")
+    void sameKeyRaceReturnsSavedOrder() throws Exception {
+        when(orders.findById("key-1")).thenReturn(Optional.empty(), Optional.of(
+                Order.create("key-1", "c1", List.of(), BigDecimal.TEN, "USD")));
+        when(saga.startSaga(any(), any(), any(), any()))
+                .thenThrow(new DataIntegrityViolationException("duplicate key"));
+
+        mvc.perform(post("/api/orders").header("Idempotency-Key", "key-1")
+                        .contentType(MediaType.APPLICATION_JSON).content(ORDER))
+                .andExpect(status().isOk());
+    }
+
+    @Test
+    @DisplayName("a key longer than the id column is refused instead of failing in the database")
+    void rejectsLongKey() throws Exception {
+        mvc.perform(post("/api/orders").header("Idempotency-Key", "k".repeat(65))
+                        .contentType(MediaType.APPLICATION_JSON).content(ORDER))
+                .andExpect(status().isBadRequest());
+
+        verify(saga, never()).startSaga(any(), any(), any(), any());
     }
 }

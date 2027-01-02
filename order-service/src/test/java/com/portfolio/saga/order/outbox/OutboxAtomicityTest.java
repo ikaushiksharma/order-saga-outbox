@@ -17,6 +17,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
@@ -93,6 +94,19 @@ class OutboxAtomicityTest extends IntegrationTestBase {
         assertThat(outbox.findAll())
                 .as("and neither must its event — a phantom event would strand a saga forever")
                 .isEmpty();
+    }
+
+    @Test
+    @DisplayName("starting a second order with the same id fails and leaves the first one untouched")
+    void sameIdNeverOverwrites() {
+        String orderId = UUID.randomUUID().toString();
+        saga.startSaga(orderId, "cust-1", lines(), "USD");
+
+        assertThatThrownBy(() -> saga.startSaga(orderId, "cust-2", lines(), "USD"))
+                .isInstanceOf(DataIntegrityViolationException.class);
+
+        assertThat(orders.findById(orderId).orElseThrow().getCustomerId()).isEqualTo("cust-1");
+        assertThat(outbox.findAll()).as("the saga is announced once").hasSize(1);
     }
 
     @Test

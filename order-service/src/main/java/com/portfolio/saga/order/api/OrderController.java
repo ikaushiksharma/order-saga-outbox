@@ -13,6 +13,7 @@ import jakarta.validation.constraints.Size;
 import java.math.BigDecimal;
 import java.util.List;
 import java.util.UUID;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -45,7 +46,7 @@ public class OrderController {
      */
     @PostMapping
     public ResponseEntity<OrderResponse> create(
-            @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
+            @RequestHeader(value = "Idempotency-Key", required = false) @Size(max = 64) String idempotencyKey,
             @Valid @RequestBody CreateOrderRequest request) {
 
         String orderId = idempotencyKey != null && !idempotencyKey.isBlank()
@@ -54,20 +55,32 @@ public class OrderController {
 
         var existing = orders.findById(orderId);
         if (existing.isPresent()) {
-            // The key is chosen by the client, so two customers can pick the same one. Replaying
-            // the stored order to a different customer would leak it.
-            if (!existing.get().getCustomerId().equals(request.customerId())) {
-                return ResponseEntity.status(HttpStatus.CONFLICT).build();
-            }
-            return ResponseEntity.ok(OrderResponse.from(existing.get()));
+            return replay(existing.get(), request.customerId());
         }
 
         var lines = request.lines().stream()
                 .map(l -> new Order.Line(l.sku(), l.quantity(), l.unitPrice()))
                 .toList();
 
-        var order = saga.startSaga(orderId, request.customerId(), lines, request.currency());
-        return ResponseEntity.status(HttpStatus.ACCEPTED).body(OrderResponse.from(order));
+        try {
+            var order = saga.startSaga(orderId, request.customerId(), lines, request.currency());
+            return ResponseEntity.status(HttpStatus.ACCEPTED).body(OrderResponse.from(order));
+        } catch (DataIntegrityViolationException e) {
+            // Two requests with the same key passed the check above together, and the other one
+            // saved first. Anything else that broke a constraint is still an error.
+            return replay(orders.findById(orderId).orElseThrow(() -> e), request.customerId());
+        }
+    }
+
+    /**
+     * Answers a repeated key with the stored order. The key is chosen by the client, so two
+     * customers can pick the same one, and replaying the order to the other one would leak it.
+     */
+    private static ResponseEntity<OrderResponse> replay(Order order, String customerId) {
+        if (!order.getCustomerId().equals(customerId)) {
+            return ResponseEntity.status(HttpStatus.CONFLICT).build();
+        }
+        return ResponseEntity.ok(OrderResponse.from(order));
     }
 
     @GetMapping("/{id}")

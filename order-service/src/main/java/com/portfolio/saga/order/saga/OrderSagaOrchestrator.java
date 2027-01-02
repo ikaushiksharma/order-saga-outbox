@@ -15,6 +15,7 @@ import com.portfolio.saga.common.outbox.OutboxWriter;
 import com.portfolio.saga.order.domain.Order;
 import com.portfolio.saga.order.domain.OrderRepository;
 import com.portfolio.saga.order.domain.OrderStatus;
+import jakarta.persistence.EntityManager;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.List;
@@ -50,10 +51,12 @@ public class OrderSagaOrchestrator {
 
     private final OrderRepository orders;
     private final OutboxWriter outbox;
+    private final EntityManager entityManager;
 
-    public OrderSagaOrchestrator(OrderRepository orders, OutboxWriter outbox) {
+    public OrderSagaOrchestrator(OrderRepository orders, OutboxWriter outbox, EntityManager entityManager) {
         this.orders = orders;
         this.outbox = outbox;
+        this.entityManager = entityManager;
     }
 
     /**
@@ -69,7 +72,10 @@ public class OrderSagaOrchestrator {
                 .map(l -> l.getUnitPrice().multiply(BigDecimal.valueOf(l.getQuantity())))
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
 
-        var order = orders.save(Order.create(orderId, customerId, lines, total, currency));
+        // persist, not save: the id is already set, so save would MERGE, and a second request with
+        // the same key could overwrite the first order. persist always inserts, so it fails instead.
+        var order = Order.create(orderId, customerId, lines, total, currency);
+        entityManager.persist(order);
 
         outbox.write(AGGREGATE_TYPE, Topics.ORDER_EVENTS, new OrderCreated(
                 UUID.randomUUID(),

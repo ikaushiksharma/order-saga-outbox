@@ -5,7 +5,7 @@ distributed transaction over Kafka, using the **transactional outbox** pattern f
 state-and-event writes, **idempotent consumers** for effectively-once processing, and a
 **saga with compensating transactions** for rollback across service boundaries.
 
-**44 tests, all passing** — including an end-to-end test that boots all three services against a
+**56 tests, all passing** — including an end-to-end test that boots all three services against a
 real Kafka and real Postgres and proves that a declined payment actually releases held stock.
 
 ---
@@ -137,7 +137,7 @@ curl -X POST localhost:8081/admin/outbox/replay
 ### Tests
 
 ```bash
-mvn clean verify      # 44 tests; Testcontainers starts real Kafka + Postgres
+mvn clean verify      # 56 tests; Testcontainers starts real Kafka + Postgres
 ```
 
 Requires a running Docker daemon.
