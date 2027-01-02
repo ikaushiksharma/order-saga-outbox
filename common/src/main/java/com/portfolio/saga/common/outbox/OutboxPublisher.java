@@ -6,7 +6,9 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import org.apache.kafka.clients.producer.ProducerRecord;
+import org.apache.kafka.common.errors.RetriableException;
 import org.apache.kafka.common.header.internals.RecordHeader;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -91,16 +93,38 @@ public class OutboxPublisher {
                 entry.markPublished();
                 publishedCounter.increment();
                 published++;
+            } catch (InterruptedException e) {
+                // Shutting down. Everything not yet sent stays PENDING.
+                Thread.currentThread().interrupt();
+                break;
             } catch (Exception e) {
+                failedCounter.increment();
+                if (isBrokerProblem(e)) {
+                    // Kafka is down or slow, so nothing is wrong with this entry. Counting it as an
+                    // attempt would park every waiting event after a short outage, and trying the
+                    // rest of the batch would only wait for the same timeout again.
+                    log.warn("Kafka is not accepting events, will retry outbox entry {}: {}",
+                            entry.getEventId(), e.getMessage());
+                    break;
+                }
                 // One bad entry must not abort the batch -- otherwise a single poison message
                 // blocks every well-formed event behind it (head-of-line blocking).
                 entry.markFailed(e.getMessage(), maxAttempts);
-                failedCounter.increment();
                 log.warn("Failed to publish outbox entry {} (attempt {}): {}",
                         entry.getEventId(), entry.getAttempts(), e.getMessage());
             }
         }
         return published;
+    }
+
+    /** True when the same record could be accepted later: no answer, no leader, lost connection. */
+    private static boolean isBrokerProblem(Throwable error) {
+        for (Throwable e = error; e != null; e = e.getCause()) {
+            if (e instanceof RetriableException || e instanceof TimeoutException) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private void send(OutboxEntry entry) throws Exception {

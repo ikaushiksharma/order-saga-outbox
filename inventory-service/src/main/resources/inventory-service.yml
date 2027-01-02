@@ -34,6 +34,10 @@ spring:
     producer:
       key-serializer: org.apache.kafka.common.serialization.StringSerializer
       value-serializer: org.apache.kafka.common.serialization.StringSerializer
+      properties:
+        # With Kafka down, send() itself blocks for this long (60 s by default) while the outbox
+        # poller holds its row locks.
+        max.block.ms: 5000
     listener:
       ack-mode: RECORD
       missing-topics-fatal: false
